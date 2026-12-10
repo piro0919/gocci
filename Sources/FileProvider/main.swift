@@ -5,7 +5,12 @@ import ImageIO
 import OSLog
 import UniformTypeIdentifiers
 
-/// 拡張の中は外から見えない。何を訊かれて何を返したかを記録に残す
+/// 拡張の中は外から見えない。何を訊かれて何を返したかを記録に残す。
+///
+/// Drive を変えたこと（作った・動かした・消した・書いた）と台帳の片付けは `notice` で書く。
+/// `info` はメモリに置かれるだけで、新しい記録に押し出されると消える。ゴミ箱の片付けで
+/// 16:49 に読めた 80 件が、40 分後には 0 件になっていた（2026-12-10 実測）。
+/// 一覧や絵のように数の多いものは `info` のまま
 let logger = Logger(subsystem: "io.kkweb.gocci", category: "fileprovider")
 
 // Drive を「クラウドのフォルダ」として Finder に見せる拡張。
@@ -605,7 +610,7 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
             if !gone.isEmpty { observer.didDeleteItems(withIdentifiers: gone.map(\.itemIdentifier)) }
 
             if !changed.isEmpty || !gone.isEmpty {
-                logger.info(
+                logger.notice(
                     "変わっていた: \(base, privacy: .public) で 更新 \(changed.count) / 消えた \(gone.count)")
             }
             observer.finishEnumeratingChanges(
@@ -788,7 +793,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
         if itemTemplate.parentItemIdentifier == .rootContainer,
             itemTemplate.filename.hasPrefix("Gocci-")
         {
-            logger.info("入れ物そのものは作らない: \(itemTemplate.filename, privacy: .public)")
+            logger.notice("入れ物そのものは作らない: \(itemTemplate.filename, privacy: .public)")
             completionHandler(itemTemplate, [], false, nil)
             return progress
         }
@@ -838,7 +843,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                 }
                 Ledger.shared.remember(item)
                 Ledger.shared.flush()
-                logger.info("作った: \(path, privacy: .public)")
+                logger.notice("作った: \(path, privacy: .public)")
                 progress.completedUnitCount = 1
                 completionHandler(item, [], false, nil)
             }
@@ -886,7 +891,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
             case .failure(let error):
                 refuse(error)
             case .success(let existing?):
-                logger.info("同じ名前が既にある: \(path, privacy: .public)")
+                logger.notice("同じ名前が既にある: \(path, privacy: .public)")
                 progress.completedUnitCount = 1
                 let id = Ledger.shared.identifier(forPath: path)?.rawValue ?? existing.id
                 completionHandler(
@@ -936,7 +941,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                     progress.completedUnitCount = 1
                     switch outcome {
                     case .gone:
-                        logger.info("ゴミ箱へ入れたので Drive から消した: \(path, privacy: .public)")
+                        logger.notice("ゴミ箱へ入れたので Drive から消した: \(path, privacy: .public)")
                         completionHandler(nil, [], false, nil)
                     case .kept(let remote):
                         // 別の端末で書き換えられていた。Drive の版を元の場所に戻させる
@@ -989,7 +994,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                     Ledger.shared.remember(moved)
                     if isDirectory { Ledger.shared.rebase(from: path, to: destination) }
                     Ledger.shared.flush()
-                    logger.info("動かした: \(path, privacy: .public) → \(destination, privacy: .public)")
+                    logger.notice("動かした: \(path, privacy: .public) → \(destination, privacy: .public)")
                     completionHandler(moved, [], false, nil)
                 }
             }
@@ -1027,7 +1032,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                     fail(error)
                 case .success(let existing?):
                     progress.completedUnitCount = 1
-                    logger.info("行き先に同じ名前がある: \(destination, privacy: .public)")
+                    logger.notice("行き先に同じ名前がある: \(destination, privacy: .public)")
                     let id = Ledger.shared.identifier(forPath: destination)?.rawValue ?? existing.id
                     completionHandler(
                         nil, [], false,
@@ -1082,7 +1087,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                     let remote = Item(id: identifier, path: path, entry: current)
                     Ledger.shared.remember(remote)
                     Ledger.shared.flush()
-                    logger.info(
+                    logger.notice(
                         "別の端末で変わっていた: \(path, privacy: .public) の手元の中身を \(copy, privacy: .public) に上げた")
                     Self.askForSweep()
                     completionHandler(remote, [], true, nil)
@@ -1105,7 +1110,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                     }
                     Ledger.shared.remember(updated)
                     Ledger.shared.flush()
-                    logger.info("書いた: \(path, privacy: .public)")
+                    logger.notice("書いた: \(path, privacy: .public)")
                     completionHandler(updated, [], false, nil)
                 }
             }
@@ -1168,7 +1173,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                 // 向こうで先に消えていた。消したかったものが無いのだから、それで済んでいる
                 Ledger.shared.forget(identifier)
                 Ledger.shared.flush()
-                logger.info("既に無かった: \(path, privacy: .public)")
+                logger.notice("既に無かった: \(path, privacy: .public)")
                 completion(.gone)
             case .failure(let error):
                 logger.error("消せなかった: \(path, privacy: .public) \(error.localizedDescription, privacy: .public)")
@@ -1176,7 +1181,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
             case .success:
                 Ledger.shared.forget(identifier)
                 Ledger.shared.flush()
-                logger.info("消した: \(path, privacy: .public)")
+                logger.notice("消した: \(path, privacy: .public)")
                 completion(.gone)
             }
         }
@@ -1204,7 +1209,7 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                 let remote = Item(id: identifier.rawValue, path: path, entry: current)
                 Ledger.shared.remember(remote)
                 Ledger.shared.flush()
-                logger.info("別の端末で変わっていたので消さない: \(path, privacy: .public)")
+                logger.notice("別の端末で変わっていたので消さない: \(path, privacy: .public)")
                 completion(.kept(remote))
             }
         }
@@ -1280,7 +1285,7 @@ extension GocciFileProvider: NSFileProviderCustomAction {
 
         let count = itemIdentifiers.count
         group.notify(queue: .global()) {
-            logger.info("手元から消した: \(count) 件")
+            logger.notice("手元から消した: \(count) 件")
             completionHandler(nil)
         }
         return progress
@@ -1504,7 +1509,7 @@ func repairLedger(
         let orphans = Ledger.shared.forgetOrphans(under: gone)
         if !orphans.isEmpty {
             Ledger.shared.flush()
-            logger.info("親の辿れない覚えを片付けた: \(orphans.count) 件")
+            logger.notice("親の辿れない覚えを片付けた: \(orphans.count) 件")
         }
         return completion([], orphans)
     }
@@ -1537,7 +1542,7 @@ func repairLedger(
         let next = found.isEmpty && settled == gone ? 4 : round + 1
         if !found.isEmpty {
             Ledger.shared.flush()
-            logger.info("途切れた親を覚え直した: \(found.count) 件")
+            logger.notice("途切れた親を覚え直した: \(found.count) 件")
         }
         repairLedger(client: client, round: next, gone: settled) { more, orphans in
             completion(found + more, orphans)
