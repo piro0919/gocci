@@ -798,9 +798,21 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
             return progress
         }
 
-        let parent = Ledger.shared.path(of: itemTemplate.parentItemIdentifier) ?? ""
         let name = itemTemplate.filename
-        let path = parent.isEmpty ? name : "\(parent)/\(name)"
+        let parentPath = Ledger.shared.path(of: itemTemplate.parentItemIdentifier)
+        // 親を知らないまま作ると、Drive の根に作ってしまう。断れば macOS は親から頼み直す
+        guard
+            case .path(let path) = LedgerRules.destination(
+                intoTrash: false, parentPath: parentPath, name: name),
+            let parent = parentPath
+        else {
+            logger.error("親を知らないので作らない: \(name, privacy: .public)")
+            completionHandler(
+                nil, [], false,
+                NSError.fileProviderErrorForNonExistentItem(
+                    withIdentifier: itemTemplate.parentItemIdentifier))
+            return progress
+        }
         let isDirectory = itemTemplate.contentType == .folder
 
         /// 上げ終えたら、こちらの覚えも新しくして返す。
@@ -907,8 +919,41 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
 
         // 名前が変わった、あるいは別のフォルダへ移された。Drive では同じ操作になる
         if changedFields.contains(.filename) || changedFields.contains(.parentItemIdentifier) {
-            let parent = Ledger.shared.path(of: item.parentItemIdentifier) ?? ""
-            let destination = parent.isEmpty ? item.filename : "\(parent)/\(item.filename)"
+            let destination: String
+            switch LedgerRules.destination(
+                intoTrash: item.parentItemIdentifier == .trashContainer,
+                parentPath: Ledger.shared.path(of: item.parentItemIdentifier),
+                name: item.filename)
+            {
+            case .path(let resolved):
+                destination = resolved
+            case .trash:
+                // ゴミ箱へ入れられた。Drive では消す（Drive のゴミ箱へ行く）。
+                // ゴミ箱は台帳に無いので、以前は親の道が空になり、Drive の根へ動かしていた
+                // （2026-12-01〜09。外付けの `Gocci-Gocci/` の直下に約 565 件）。
+                // 結果の項目を nil で返すと、macOS は手元からも消す
+                Self.remove(item.itemIdentifier, base: version.contentVersion, client: client) { outcome in
+                    progress.completedUnitCount = 1
+                    switch outcome {
+                    case .gone:
+                        logger.info("ゴミ箱へ入れたので Drive から消した: \(path, privacy: .public)")
+                        completionHandler(nil, [], false, nil)
+                    case .kept(let remote):
+                        // 別の端末で書き換えられていた。Drive の版を元の場所に戻させる
+                        completionHandler(remote, [], true, nil)
+                    case .failed(let error):
+                        completionHandler(nil, [], false, error)
+                    }
+                }
+                return progress
+            case .unknownParent:
+                // 知らない親へは動かさない。空の道として扱うと Drive の根へ動く
+                logger.error("行き先の親を知らないので動かさない: \(path, privacy: .public)")
+                completionHandler(
+                    nil, [], false,
+                    NSError.fileProviderErrorForNonExistentItem(withIdentifier: item.parentItemIdentifier))
+                return progress
+            }
 
             guard destination != path else {
                 completionHandler(item, [], false, nil)
@@ -1080,41 +1125,68 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
             return progress
         }
 
+        Self.remove(identifier, base: version.contentVersion, client: client) { outcome in
+            progress.completedUnitCount = 1
+            switch outcome {
+            case .gone: completionHandler(nil)
+            case .kept(let remote): completionHandler(NSError.fileProviderErrorForRejectedDeletion(of: remote))
+            case .failed(let error): completionHandler(error)
+            }
+        }
+        return progress
+    }
+
+    /// Drive から消した結果
+    enum Removal {
+        /// 消した、あるいは既に無かった
+        case gone
+        /// 別の端末で書き換えられていたので消さなかった。Drive の今の版
+        case kept(Item)
+        /// 消せなかった。macOS へ返す形にしてある
+        case failed(Error)
+    }
+
+    /// Drive から消す。`deleteItem` と、ゴミ箱へ入れる `modifyItem` が通る。
+    ///
+    /// rclone は Drive では既定でゴミ箱へ送る（`--drive-use-trash`、既定で true）。
+    /// 設定で変えていなければ、ここで消したものは Drive のゴミ箱から戻せる
+    private static func remove(
+        _ identifier: NSFileProviderItemIdentifier, base: Data, client: RcClient,
+        completion: @escaping @Sendable (Removal) -> Void
+    ) {
         guard let known = Ledger.shared.recall(identifier) else {
             // 知らないものは、こちらから見れば既に無い
-            completionHandler(nil)
-            return progress
+            completion(.gone)
+            return
         }
         let path = known.path
         let isDirectory = known.isDirectory
-        let base = version.contentVersion
 
         let finish: @Sendable (Result<Void, Error>) -> Void = { result in
-            progress.completedUnitCount = 1
             switch result {
             case .failure(let error) where RcClient.classify(error) == .notFound:
                 // 向こうで先に消えていた。消したかったものが無いのだから、それで済んでいる
                 Ledger.shared.forget(identifier)
                 Ledger.shared.flush()
                 logger.info("既に無かった: \(path, privacy: .public)")
-                completionHandler(nil)
+                completion(.gone)
             case .failure(let error):
                 logger.error("消せなかった: \(path, privacy: .public) \(error.localizedDescription, privacy: .public)")
-                completionHandler(providerError(for: error))
+                completion(.failed(providerError(for: error)))
             case .success:
                 Ledger.shared.forget(identifier)
                 Ledger.shared.flush()
                 logger.info("消した: \(path, privacy: .public)")
-                completionHandler(nil)
+                completion(.gone)
             }
         }
 
-        // フォルダは中身ごと。macOS はゴミ箱へ入れる前にここを通る。
+        // フォルダは中身ごと。
         // フォルダの版は比べない。Drive のフォルダの時刻は中身の出入りでも動くので、
         // 比べると消せないフォルダばかりになる
         if isDirectory {
             client.purge(path: path, completion: finish)
-            return progress
+            return
         }
 
         // 別の端末で書き換えられていたら消さない。断れば macOS は Drive の版で
@@ -1129,15 +1201,13 @@ final class GocciFileProvider: NSObject, NSFileProviderReplicatedExtension {
                 guard RcClient.hasConflict(base: base, current: current) else {
                     return client.deleteFile(path: path, completion: finish)
                 }
-                progress.completedUnitCount = 1
                 let remote = Item(id: identifier.rawValue, path: path, entry: current)
                 Ledger.shared.remember(remote)
                 Ledger.shared.flush()
                 logger.info("別の端末で変わっていたので消さない: \(path, privacy: .public)")
-                completionHandler(NSError.fileProviderErrorForRejectedDeletion(of: remote))
+                completion(.kept(remote))
             }
         }
-        return progress
     }
 
     /// 作業組を見直すよう頼む。衝突で逃がした新しいファイルを、次の定期の見回りを

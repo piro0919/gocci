@@ -148,4 +148,26 @@ enum LedgerRules {
     static func createdIdentifier(driveID: String, name: String, path: String) -> String {
         driveID.isEmpty || driveID == name ? path : driveID
     }
+
+    /// 作る先、動かす先の行き先。
+    enum Destination: Equatable {
+        /// ゴミ箱へ入れられた。Drive では消す（rclone の既定で Drive のゴミ箱へ行く）
+        case trash
+        /// Drive 上の道。根の直下なら名前だけ
+        case path(String)
+        /// 親が台帳に無い。根へ落とさずに断る
+        case unknownParent
+    }
+
+    /// 親と名前から行き先を決める。
+    ///
+    /// 親の道は `Ledger.path(of:)` の答えで、根なら空、知らない親なら nil。
+    /// 知らない親を空として扱うと根の直下になる。ゴミ箱も台帳には無いので同じ道を通り、
+    /// Finder や `mv` でゴミ箱へ送ったものが Drive の根へ動いていた
+    /// （2026-12-01〜09。外付けの `Gocci-Gocci/` の直下に約 565 件が溜まった）
+    static func destination(intoTrash: Bool, parentPath: String?, name: String) -> Destination {
+        if intoTrash { return .trash }
+        guard let parentPath else { return .unknownParent }
+        return .path(parentPath.isEmpty ? name : "\(parentPath)/\(name)")
+    }
 }

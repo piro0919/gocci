@@ -287,6 +287,21 @@ enum SelfTest {
             check(
                 LedgerRules.createdIdentifier(driveID: "", name: "sub", path: "x/sub") == "x/sub",
                 "ID が空なら道を借りる")
+
+            // ゴミ箱へ送ったものが Drive の根へ動いていた（2026-12-01〜09）
+            check(
+                LedgerRules.destination(intoTrash: true, parentPath: nil, name: "a.mp4") == .trash,
+                "ゴミ箱へ入れたものは根へ動かさず消す")
+            check(
+                LedgerRules.destination(intoTrash: false, parentPath: nil, name: "a.mp4") == .unknownParent,
+                "知らない親へは根に落とさず断る")
+            check(
+                LedgerRules.destination(intoTrash: false, parentPath: "", name: "a.mp4") == .path("a.mp4"),
+                "根へ動かしたものは根の直下")
+            check(
+                LedgerRules.destination(intoTrash: false, parentPath: "Ae/noa", name: "a.mp4")
+                    == .path("Ae/noa/a.mp4"),
+                "知っている親へはその下")
         }
 
         print(failures == 0 ? "全部通りました" : "\(failures) 件こけました")

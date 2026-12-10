@@ -118,6 +118,19 @@ wait "$RCD" 2>/dev/null || true
 rm -rf "$WORK"
 
 echo ""
+echo "判断の自己試験"
+
+# 拡張の中の判断（行き先、台帳の片付け、衝突の名前など）は `--selftest` が確かめる。
+# ゴミ箱へ送ったものが Drive の根へ動いた不具合（2026-12-01〜09）もここで見る
+if selftest=$("$APP/Contents/MacOS/Gocci" --selftest 2>&1); then
+  echo "  ✓ 自己試験が通る"
+else
+  echo "$selftest" | grep "NG" | sed 's/^/    /'
+  echo "  ✗ 自己試験が通る"
+  failures=$((failures + 1))
+fi
+
+echo ""
 if [ "$failures" = "0" ]; then
   echo "全部通りました"
 else

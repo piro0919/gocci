@@ -109,6 +109,11 @@ contents. Folders are not compared, since Drive moves a folder's time when its
 contents change. Creating or renaming onto a name that already exists in Drive is refused, and
 macOS picks another name.
 
+Moving something to the Trash, from Finder or with `mv`, deletes it from Drive.
+rclone sends deletions to Drive's own trash by default (`--drive-use-trash`), so it
+can be restored at drive.google.com. A move into a folder the extension does not
+know is refused rather than landing at the top of the drive.
+
 Moving or renaming a folder keeps everything inside it in place. Drive keeps the
 IDs of what it holds, so the extension only rewrites the paths it remembers, and
 the next look-around follows the folder to its new place. If the extension finds
@@ -134,8 +139,8 @@ open Gocci.app
 ## Development
 
 ```bash
-./test.sh            # check the built app (touches nothing else)
-./Gocci.app/Contents/MacOS/Gocci --selftest   # listing and eviction decisions
+./test.sh            # check the built app, including --selftest (touches nothing else)
+./Gocci.app/Contents/MacOS/Gocci --selftest   # listing, eviction and destination decisions
 ./icon.sh            # regenerate the menu bar mark preview at its real size
 ./release.sh 1.0.0   # build, sign the appcast, publish to GitHub Releases
 ```
