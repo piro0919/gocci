@@ -153,10 +153,10 @@ log show --predicate 'subsystem == "io.kkweb.gocci"' --last 10m --info
 
 The extension runs inside a sandbox and is hard to reach from outside, so it
 logs what it was asked for and what it answered. Changes it makes in Drive
-(created, moved, deleted, written) are logged at the notice level and kept on
-disk, so they can still be read days later without `--info`. Listings and
-thumbnails stay at the info level, which macOS keeps only in memory for a short
-while. To detach the Drive from
+(created, moved, deleted, written) are logged at the notice level, which the
+unified log writes to disk, so they outlast the info lines. Listings and
+thumbnails stay at the info level, which macOS keeps only in memory and drops
+as newer lines arrive. To detach the Drive from
 Finder without opening the menu:
 
 ```bash
